@@ -18,50 +18,73 @@ namespace sample23.Services
         {
             _sample23DbContext = sample23DbContext;
         }
-        public async Task<IEnumerable<OrderConsultDto>> GetAllOrders()
+
+        public async Task<ApiResult<IEnumerable<OrderConsultDto>>> GetAllOrders()
         {
             var orders = await _sample23DbContext.Orders.Include(o => o.Client).Include(oi => oi.Items).ThenInclude(pro => pro.Product).ToListAsync();
-            if (orders is null) throw new NotFoundException("No orders found");
+            if (orders is null)
+            {
+                //throw new NotFoundException("No orders found");
+                return Problems.NotFound("No Orders found", nameof(Order));
+            }
             else
             {
-                return orders.Select(o => ToOrderConsultDto(o)).ToList();
+                return await Task.FromResult(orders.Select(o => ToOrderConsultDto(o)).ToList());
             }
         }
 
-        private OrderConsultDto ToOrderConsultDto(Order o)
+        public async Task<ApiResult<OrderConsultDto>> GetOrderById(int Id)
         {
-            return new OrderConsultDto
+            var order = await _sample23DbContext.Orders.Include(o => o.Client).Include(oi => oi.Items).ThenInclude(pro => pro.Product).FirstOrDefaultAsync(o => o.Id == Id);
+            if (order is null)
             {
-                Id = o.Id,
-                OrderDate = o.OrderDate,
-                Total = o.Total,
-                Items = o.Items.Select(it => new ItemConsultDto
-                {
-                    Id = it.Id,
-                    InlineTotal = it.InlineTotal,
-                    Price = it.Price,
-                    ProductId = it.ProductId,
-                    ProductName = it.Product.Description ?? string.Empty,
-                }).ToList()
-            };
+                //throw new NotFoundException("No orders found");
+                return Problems.NotFound("No Orders found", nameof(Order));
+            }
+            else
+            {
+                return await Task.FromResult(ToOrderConsultDto(order));
+            }
         }
 
-        public async Task<OrderConsultDto> SaveNewOrder(OrderInsertDto orderInsertDto)
+        public async Task<ApiResult<OrderConsultDto>> SaveNewOrder(OrderInsertDto orderInsertDto)
         {
-            var client = await _sample23DbContext.Clients.FirstOrDefaultAsync(cl => cl.Id == orderInsertDto.ClientId);
-            if (client is null) throw new NotFoundException($"Client with id: {orderInsertDto.ClientId} was not found.");
+            var errors = new Dictionary<string, string[]>();
+            var client = await _sample23DbContext.Clients.FindAsync(orderInsertDto.ClientId);
+            if (client is null)
+            {
+                //throw new NotFoundException($"Client with id: {orderInsertDto.ClientId} was not found.");
+                return Problems.NotFound($"Client with id: {orderInsertDto.ClientId} was not found.", nameof(orderInsertDto.ClientId));
+            }
             var order = new Order
             {
                 ClientId = client.Id,
                 OrderDate = DateTime.Now,
             };
-            if (orderInsertDto.Items.Count <= 0) throw new NotFoundException("Orders must have at least 1 product.");
-            decimal finalTotal =0;
+
+            if (orderInsertDto.Items.Count <= 0)
+            {
+                // throw new NotFoundException("Orders must have at least 1 product.");
+                errors[nameof(orderInsertDto.Items)] = ["Order must have at least one Item."];
+
+            }
+            decimal finalTotal = 0;
             foreach (var item in orderInsertDto.Items)
             {
                 var product = await _sample23DbContext.Products.FindAsync(item.ProductId);
-                if (product is null) throw new NotFoundException($"product with id: {item.ProductId} was not found.");
-                if (product.stock <= item.Quantity) throw new InvalidOperationException("Not enought stock to fulfill the order.");
+                if (product is null)
+                {
+                    //throw new NotFoundException($"product with id: {item.ProductId} was not found.");
+                    return Problems.NotFound($"Product with id: {item.ProductId} was not found.", nameof(item.ProductId));
+                }
+                if (product.stock <= item.Quantity)
+                {
+                    errors[nameof(product.stock)] = ["Not enought stock to fulfill the order."];
+                }
+                if (errors.Count > 0)
+                {
+                    return Problems.Validation("The Order payload is invalid", errors);
+                }
 
                 order.Items.Add(new Item
                 {
@@ -78,6 +101,24 @@ namespace sample23.Services
             await _sample23DbContext.Orders.AddAsync(order);
             await _sample23DbContext.SaveChangesAsync();
             return ToOrderConsultDto(order);
+        }
+        private OrderConsultDto ToOrderConsultDto(Order o)
+        {
+            return new OrderConsultDto
+            {
+                Id = o.Id,
+                OrderDate = o.OrderDate,
+                Total = o.Total,
+                Items = o.Items.Select(it => new ItemConsultDto
+                {
+                    Id = it.Id,
+                    InlineTotal = it.InlineTotal,
+                    Price = it.Price,
+                    ProductId = it.ProductId,
+                    Quantity = it.Quantity,
+                    ProductName = it.Product.Description ?? string.Empty,
+                }).ToList()
+            };
         }
     }
 }
